@@ -13,7 +13,8 @@
 //       (anon kalit bilan ular yopiq — schema.sql ga qarang).
 //    5. Majburiy kanal obunasini tekshiradi (adminlar mustasno).
 //    6. Adminlarni boshqaradi (qo'shish / o'chirish).
-//    7. O'quvchi test topshirganda ustozga bot orqali xabar yuboradi.
+//    7. O'quvchi test topshirganda ustozga bot orqali xabar yuboradi (ism, telefon, natija).
+//    8. O'quvchi botda ism-familiya va telefon yuborgan bo'lishi shart (adminlar mustasno).
 //
 //  Baza chaqiruvlari: database.js · Telegram: telegram.js · Ruxsatlar: access.js
 // =====================================================================
@@ -21,9 +22,13 @@
 import { HttpError } from './errors.js'
 import { createDb } from './database.js'
 import { createTelegram, escapeHtml } from './telegram.js'
-import { createAccess, parseChannels } from './access.js'
+import { createAccess, parseChannels, isRegistered } from './access.js'
 
 export { HttpError }
+
+// Majburiy kanal. REQUIRED_CHANNELS berilmasa shu kanal ishlatiladi.
+// Boshqa kanal kerak bo'lsa hostingda REQUIRED_CHANNELS ni yozing (bir nechta bo'lsa vergul bilan).
+export const DEFAULT_CHANNELS = '@Compass_school_edu'
 
 const enc = new TextEncoder()
 
@@ -44,7 +49,9 @@ export function readConfig(env) {
     webappUrl: String(get('WEBAPP_URL')).trim().replace(/\/+$/, ''),
     telegramApi: String(get('TELEGRAM_API_URL') || 'https://api.telegram.org').replace(/\/+$/, ''),
     // Majburiy obuna kanallari: "@kanal1, -1001234567890|https://t.me/+xxxx"
-    channels: parseChannels(get('REQUIRED_CHANNELS')),
+    channels: parseChannels(String(get('REQUIRED_CHANNELS')).trim() || DEFAULT_CHANNELS),
+    // Hisobot (PDF) vaqtlari shu vaqt mintaqasida chiqadi
+    timezone: String(get('REPORT_TIMEZONE')).trim() || 'Asia/Tashkent',
     // Ixtiyoriy: bot webhook manzili (Supabase Edge yoki boshqa hostingda kerak bo'ladi)
     botWebhookUrl: String(get('BOT_WEBHOOK_URL')).trim(),
   }
@@ -180,20 +187,14 @@ export function createHandler(env, { fetchImpl = fetch } = {}) {
   const access = createAccess(cfg, { db, tg })
   const rpc = db.rpc
 
-  async function notifyOwner(ownerId, result) {
+  async function notifyOwner(ownerId, result, phone) {
     if (!cfg.notify || !ownerId) return
+    // Faqat: ism-familiya, telefon raqami va natija
     const text =
-      `📥 <b>Yangi natija</b>\n` +
-      `Test: <b>${escapeHtml(result.title)}</b>\n` +
-      `O'quvchi: ${escapeHtml(result.user_name)}\n` +
-      `Natija: <b>${result.correct}/${result.total}</b> (${Number(result.percent).toFixed(1)}%)`
-    const extra = {}
-    if (cfg.webappUrl) {
-      extra.reply_markup = {
-        inline_keyboard: [[{ text: '📊 Natijani ochish', web_app: { url: `${cfg.webappUrl}/#/natija/${result.id}` } }]],
-      }
-    }
-    await tg.call('sendMessage', { chat_id: ownerId, text, parse_mode: 'HTML', disable_web_page_preview: true, ...extra }, { timeout: 3500 })
+      `👤 <b>${escapeHtml(result.user_name)}</b>\n` +
+      `📱 ${escapeHtml(phone || '—')}\n` +
+      `📊 <b>${result.correct}/${result.total}</b> (${Number(result.percent).toFixed(1)}%)`
+    await tg.call('sendMessage', { chat_id: ownerId, text, parse_mode: 'HTML', disable_web_page_preview: true }, { timeout: 3500 })
   }
 
   return async function handle(req) {
@@ -218,6 +219,9 @@ export function createHandler(env, { fetchImpl = fetch } = {}) {
       // Admin bo'lmaganlar uchun kanal obunasi tekshiriladi
       const gate = await access.gate(userId)
       const isCreator = gate.admin
+      // O'quvchi: botda yuborgan ism-familiya va telefon (adminlardan so'ralmaydi)
+      const student = !isCreator && gate.ok && access.registrationRequired ? await access.getStudent(userId) : null
+      const registered = isCreator || !access.registrationRequired || isRegistered(student)
       const needCreator = () => {
         if (!isCreator) throw new HttpError(403, "Bu amal faqat admin (ustoz) uchun.")
       }
@@ -225,7 +229,9 @@ export function createHandler(env, { fetchImpl = fetch } = {}) {
       if (action === 'me') {
         return json({
           id: userId,
-          name,
+          name: student?.full_name || name,
+          phone: student?.phone || '',
+          registered: gate.ok ? registered : true,
           username: user.username || '',
           isCreator,
           isSuperAdmin: access.isSuperAdmin(userId),
@@ -238,6 +244,12 @@ export function createHandler(env, { fetchImpl = fetch } = {}) {
         throw new HttpError(403, "Botdan foydalanish uchun kanalimizga obuna bo'ling.", {
           code: 'NOT_SUBSCRIBED',
           channels: gate.missing,
+        })
+      }
+
+      if (!registered) {
+        throw new HttpError(403, "Avval botda ro'yxatdan o'ting: /start bosib, ism-familiya va telefon raqamingizni yuboring.", {
+          code: 'NOT_REGISTERED',
         })
       }
 
@@ -269,13 +281,13 @@ export function createHandler(env, { fetchImpl = fetch } = {}) {
           const result = await rpc('submit_attempt', {
             p_token: cleanToken(d.token),
             p_user_id: userId,
-            p_name: name,
+            p_name: student?.full_name || name,
             p_given: validateGiven(d.given),
             p_spent: Number.isFinite(spent) && spent >= 0 ? Math.min(Math.round(spent), 86400) : null,
           })
           const ownerId = result?.owner_id
           delete result.owner_id
-          await notifyOwner(ownerId, result)
+          await notifyOwner(ownerId, result, student?.phone)
           return json(result)
         }
 

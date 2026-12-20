@@ -12,6 +12,7 @@ import Result from './pages/Result'
 import MyResults from './pages/MyResults'
 import Gate from './pages/Gate'
 import SubscribeGate from './pages/SubscribeGate'
+import RegisterGate from './pages/RegisterGate'
 import Admins from './pages/Admins'
 import { useAuth } from './context/AuthContext'
 import { getStartParam } from './lib/telegram'
@@ -26,7 +27,7 @@ function CreatorOnly({ children }) {
 export default function App() {
   const navigate = useNavigate()
   const { pathname } = useLocation()
-  const { loading, me, subscribed } = useAuth()
+  const { loading, me, subscribed, registered } = useAuth()
 
   // Botdan: startapp=create | startapp=join_abcd1234ef56
   useEffect(() => {
@@ -55,6 +56,9 @@ export default function App() {
 
   // Kanalga obuna bo'lmagan (adminlar uchun server har doim subscribed: true qaytaradi)
   if (!subscribed) return <SubscribeGate />
+
+  // Botda ism-familiya va telefon yuborilmagan (adminlar uchun server har doim registered: true qaytaradi)
+  if (!registered) return <RegisterGate />
 
   return (
     <Routes>

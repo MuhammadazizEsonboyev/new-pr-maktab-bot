@@ -43,7 +43,7 @@ GitHub’ga yuklang va Vercel’da import qiling. **Settings → Environment Var
 | `ALLOWED_CREATOR_IDS` | ustozlar ID si, vergul bilan: `8204982447,123456` |
 | `WEBAPP_URL` | `https://pr-bot-mini-app.vercel.app` |
 | `VITE_BOT_USERNAME` | `prezidentschool_bot` |
-| `REQUIRED_CHANNELS` | majburiy obuna kanali: `@kanal_nomi` (bot kanalda **admin** bo‘lishi shart) |
+| `REQUIRED_CHANNELS` | majburiy obuna kanali: `@kanal_nomi` (bot kanalda **admin** bo‘lishi shart). Berilmasa — `@Compass_school_edu` |
 
 So‘ng **Redeploy**. Tekshirish: `https://<sayt>/api` ga brauzerda kirsangiz
 `{"error":"Faqat POST…"}` chiqishi kerak.
@@ -163,3 +163,18 @@ src/
 - `.env` faylni hech qachon gitga, arxivga yoki chatga qo‘ymang. Token tarqalgan bo‘lsa —
   @BotFather → `/revoke` qilib yangisini oling.
 - `SUPABASE_SERVICE_ROLE_KEY` faqat serverda (Vercel env) turadi, frontendga tushmaydi.
+
+
+## O‘quvchi ro‘yxati va natijalar (PDF)
+
+- O‘quvchi `/start` bosadi → kanalga obuna tekshiriladi (a’zo bo‘lmasa botdan foydalana olmaydi) →
+  **ism-familiyasini** yozadi → «📱 Raqamni yuborish» tugmasi bilan **Telegramdagi telefonini** yuboradi → test yecha oladi.
+  Adminlardan obuna ham, ism-telefon ham so‘ralmaydi.
+- Test topshirilgach test egasiga (adminga) faqat **ism-familiya, telefon va natija** keladi.
+  Bu xabarlarni o‘chirish: `NOTIFY_OWNER=0`.
+- Admin botda **«📋 Natijalarni ko‘rish»** (yoki `/natijalar`) tugmasini bosadi → barcha testlar yoki bitta test
+  tanlanadi → PDF jadval keladi (№, ism-familiya, telefon, test, natija, foiz, sana va soat).
+  Vaqt `Asia/Tashkent` bo‘yicha; o‘zgartirish: `REPORT_TIMEZONE`.
+- **Yangilagandan keyin:** `supabase/schema.sql` ni SQL Editor’da qayta **Run** qiling (yangi `students` jadvali va
+  funksiyalar), Redeploy qiling va `/api/bot?setup=1` ni oching.
+- Eslatma: `bot/bot.py` (polling varianti) bu yangi imkoniyatlarni bilmaydi — Vercel/Node webhook botidan foydalaning.

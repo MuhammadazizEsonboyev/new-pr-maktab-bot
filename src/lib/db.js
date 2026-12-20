@@ -15,6 +15,8 @@ export class ApiError extends Error {
 // Foydalanuvchi ilova ochiq turganda kanaldan chiqib ketsa, server NOT_SUBSCRIBED qaytaradi —
 // AuthContext shu hodisani tinglab obuna ekranini ko'rsatadi.
 export const NOT_SUBSCRIBED_EVENT = 'tg-not-subscribed'
+// Ism-familiya va telefon botda yuborilmagan bo'lsa server NOT_REGISTERED qaytaradi.
+export const NOT_REGISTERED_EVENT = 'tg-not-registered'
 
 // Kodni xxxx-xxxx-xxxx ko'rinishiga keltiradi: registr, bo'shliq, uzun tire va
 // ko'rinmas belgilar (telefonda nusxalashda qo'shilib qoladi) e'tiborga olinmaydi.
@@ -43,6 +45,9 @@ async function call(action, data = {}) {
       res.status === 404 ? 'Server API topilmadi (deploy sozlamalarini tekshiring).' : 'Xatolik yuz berdi'
     if (body?.code === 'NOT_SUBSCRIBED' && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(NOT_SUBSCRIBED_EVENT, { detail: body.channels || [] }))
+    }
+    if (body?.code === 'NOT_REGISTERED' && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(NOT_REGISTERED_EVENT))
     }
     throw new ApiError(body?.error || fallback, res.status, body?.code)
   }

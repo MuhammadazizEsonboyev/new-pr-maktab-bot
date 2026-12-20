@@ -27,8 +27,9 @@ export default function SubscribeGate() {
         </span>
         <h1 className="mt-5 text-[24px] font-extrabold tracking-tight">Kanalimizga obuna bo‘ling</h1>
         <p className="mx-auto mt-1.5 max-w-[32ch] text-[15px] text-ink-mute">
-          {me?.name ? `${me.name.split(' ')[0]}, botdan` : 'Botdan'} foydalanish uchun quyidagi
-          {channels.length > 1 ? ' kanallarga' : ' kanalga'} obuna bo‘ling va «Tekshirish» tugmasini bosing.
+          {me?.name ? `${me.name.split(' ')[0]}, siz` : 'Siz'} quyidagi
+          {channels.length > 1 ? ' kanallarga' : ' kanalga'} obuna bo‘lmagansiz, shu sababli botdan foydalana olmaysiz.
+          Obuna bo‘ling va «Tekshirish» tugmasini bosing.
         </p>
       </div>
 

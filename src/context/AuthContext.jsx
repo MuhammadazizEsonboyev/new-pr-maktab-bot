@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { db, NOT_SUBSCRIBED_EVENT } from '../lib/db'
+import { db, NOT_REGISTERED_EVENT, NOT_SUBSCRIBED_EVENT } from '../lib/db'
 
 const AuthContext = createContext(null)
 
@@ -24,8 +24,14 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     const onLost = (e) =>
       setState((s) => (s.me ? { ...s, me: { ...s.me, subscribed: false, channels: e.detail || [] } } : s))
+    const onUnregistered = () =>
+      setState((s) => (s.me ? { ...s, me: { ...s.me, registered: false } } : s))
     window.addEventListener(NOT_SUBSCRIBED_EVENT, onLost)
-    return () => window.removeEventListener(NOT_SUBSCRIBED_EVENT, onLost)
+    window.addEventListener(NOT_REGISTERED_EVENT, onUnregistered)
+    return () => {
+      window.removeEventListener(NOT_SUBSCRIBED_EVENT, onLost)
+      window.removeEventListener(NOT_REGISTERED_EVENT, onUnregistered)
+    }
   }, [])
 
   const value = useMemo(
@@ -35,6 +41,8 @@ export function AuthProvider({ children }) {
       isSuperAdmin: Boolean(state.me?.isSuperAdmin),
       // Eski server javobida maydon bo'lmasa — obuna bor deb hisoblaymiz
       subscribed: state.me?.subscribed !== false,
+      // Botda ism-familiya va telefon yuborilganmi (adminlar uchun doim true)
+      registered: state.me?.registered !== false,
       channels: state.me?.channels || [],
       reload,
     }),

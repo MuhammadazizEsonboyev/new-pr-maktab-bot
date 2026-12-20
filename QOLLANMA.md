@@ -31,6 +31,7 @@ Barcha Telegram chaqiruvlari — `_shared/telegram.js`.
 | `BOT_WEBHOOK_URL` | — | Bot `/api/bot` dan boshqa manzilda bo‘lsa (Supabase Edge) |
 | `ALLOWED_ORIGIN` | — | API va mini app turli domenda bo‘lsa — mini app manzili |
 | `NOTIFY_OWNER` | — | `0` — ustozga natija xabarini o‘chirish |
+| `REPORT_TIMEZONE` | — | PDF hisobotdagi vaqt mintaqasi (standart `Asia/Tashkent`) |
 
 > `VITE_` bilan boshlanganlar **frontend build** paytida kodga yoziladi — ularni o‘zgartirsangiz,
 > qayta build (Redeploy) qilish shart. Qolganlari server ishga tushganda o‘qiladi.

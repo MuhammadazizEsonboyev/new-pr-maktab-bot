@@ -19,6 +19,7 @@ import { createDb } from './database.js'
 import { createTelegram, escapeHtml } from './telegram.js'
 import { createAccess } from './access.js'
 import { HttpError } from './errors.js'
+import { buildResultsPdf } from './report.js'
 
 const enc = new TextEncoder()
 
@@ -30,6 +31,21 @@ async function sha256hex(s) {
 /** Webhook maxfiy kaliti BOT_TOKEN dan hosil qilinadi — alohida o'zgaruvchi kerak emas */
 export async function webhookSecret(botToken) {
   return (await sha256hex(`webhook:${botToken}`)).slice(0, 48)
+}
+
+/** Ism-familiya: kamida 2 so'z, faqat harflar, bo'shliq, ' ʻ ‘ ’ - . */
+export function parseFullName(text) {
+  const t = String(text ?? '').replace(/\s+/g, ' ').trim()
+  if (t.length < 3 || t.length > 60) return null
+  if (!/^[\p{L}\p{M}][\p{L}\p{M}'ʻʼ‘’`.\- ]*$/u.test(t)) return null
+  if (t.split(' ').filter((w) => /\p{L}/u.test(w)).length < 2) return null
+  return t
+}
+
+/** Telegram kontakt raqamini +998901234567 ko'rinishiga keltiradi */
+export function normalizePhone(raw) {
+  const digits = String(raw ?? '').replace(/\D/g, '')
+  return digits.length >= 7 && digits.length <= 15 ? `+${digits}` : null
 }
 
 export function extractToken(text) {
@@ -45,7 +61,8 @@ const WELCOME_TEACHER =
   '1️⃣ Savollarni kanal yoki guruhga joylang.\n' +
   '2️⃣ «Test yaratish» orqali faqat to‘g‘ri javoblarni kiriting.\n' +
   '3️⃣ Berilgan kodni o‘quvchilarga yuboring.\n\n' +
-  'Har bir o‘quvchi natijasi shu chatga keladi 📥\n' +
+  'Har bir o‘quvchining ismi, telefoni va natijasi shu chatga keladi 📥\n' +
+  '«📋 Natijalarni ko‘rish» — barcha ishtirokchilar PDF jadvalda (/natijalar)\n' +
   'Yangi admin qo‘shish: «👥 Adminlar» yoki /addadmin'
 
 const WELCOME_STUDENT =
@@ -55,6 +72,7 @@ const WELCOME_STUDENT =
 
 const ADMIN_HELP =
   '👥 <b>Admin buyruqlari</b>\n' +
+  '• /natijalar — natijalar PDF jadvali\n' +
   '• /admins — adminlar ro‘yxati\n' +
   '• /addadmin <code>ID</code> [ism] — yangi admin qo‘shish\n' +
   '• /deladmin <code>ID</code> — adminni o‘chirish\n' +
@@ -78,6 +96,7 @@ export function createBotHandler(env, { fetchImpl = fetch } = {}) {
     }
     rows.push([btn('🎯 Testga qatnashish', '/qatnashish')])
     rows.push([btn('📊 Natijalarim', '/natijalarim')])
+    if (admin) rows.push([{ text: '📋 Natijalarni ko‘rish', callback_data: 'res' }])
     return { inline_keyboard: rows }
   }
 
@@ -96,9 +115,102 @@ export function createBotHandler(env, { fetchImpl = fetch } = {}) {
     ],
   })
   const subscribeText = (missing) =>
-    '🔒 <b>Botdan foydalanish uchun kanalimizga obuna bo‘ling</b>\n\n' +
+    '❌ <b>Siz kanalimizga obuna bo‘lmagansiz</b>\n\n' +
+    'Shu sababli botdan foydalanish huquqingiz yo‘q. Quyidagi ' +
+    (missing.length > 1 ? 'kanallarga' : 'kanalga') +
+    ' obuna bo‘ling:\n' +
     missing.map((c) => `• ${escapeHtml(c.title)}`).join('\n') +
     '\n\nObuna bo‘lgach, «✅ Obuna bo‘ldim» tugmasini bosing.'
+
+  /* ------------------------ ro'yxatdan o'tish ------------------------ */
+
+  const askName = (chatId) =>
+    send(
+      chatId,
+      '👋 <b>Xush kelibsiz!</b> Test yechishdan oldin ro‘yxatdan o‘ting.\n\n' +
+        '1️⃣ <b>Ism va familiyangizni</b> yozib yuboring.\nMasalan: <i>Ali Valiyev</i>'
+    )
+
+  const askPhone = (chatId, name) =>
+    send(
+      chatId,
+      (name ? `✅ <b>${escapeHtml(name)}</b>\n\n` : '') +
+        '2️⃣ Endi Telegramdagi <b>telefon raqamingizni</b> pastdagi «📱 Raqamni yuborish» tugmasi orqali yuboring.',
+      {
+        keyboard: [[{ text: '📱 Raqamni yuborish', request_contact: true }]],
+        resize_keyboard: true,
+        one_time_keyboard: true,
+        input_field_placeholder: 'Tugmani bosing',
+      }
+    )
+
+  /** Ruxsat bor (obuna + ro'yxat). Kutilayotgan test bo'lsa — ochadi, bo'lmasa menyu */
+  async function welcome(chatId, admin, token) {
+    if (token) return sendJoin(chatId, token)
+    return send(chatId, admin ? WELCOME_TEACHER : WELCOME_STUDENT, menu(admin))
+  }
+
+  /** Ro'yxatdan o'tmagan o'quvchi: ism → telefon. true — hali tugamadi */
+  async function registration(msg, stu, cmd, token, text) {
+    const chatId = msg.chat.id
+    const uid = msg.from.id
+    // Ro'yxatdan oldin kelgan test kodi saqlanadi — ro'yxatdan keyin ochiladi
+    if (token) await access.setPendingToken(uid, token)
+    const hasName = Boolean(stu?.full_name)
+
+    if (msg.contact) {
+      if (!hasName) return askName(chatId)
+      if (Number(msg.contact.user_id) !== Number(uid)) {
+        return send(chatId, '⚠️ Faqat <b>o‘zingizning</b> raqamingizni yuboring — pastdagi tugmadan foydalaning.', {
+          keyboard: [[{ text: '📱 Raqamni yuborish', request_contact: true }]],
+          resize_keyboard: true,
+          one_time_keyboard: true,
+        })
+      }
+      const phone = normalizePhone(msg.contact.phone_number)
+      if (!phone) return send(chatId, '⚠️ Raqam noto‘g‘ri ko‘rinadi. Qayta yuboring.')
+      const saved = await access.saveStudentPhone(uid, phone)
+      await send(chatId, '✅ Ro‘yxatdan o‘tdingiz! Endi test yechishingiz mumkin.', { remove_keyboard: true })
+      const pending = token || saved?.pending_token || stu?.pending_token
+      if (pending) await access.clearPendingToken(uid)
+      return welcome(chatId, false, extractToken(pending))
+    }
+
+    // Matn: ism-familiya (telefon bosqichida yozilsa — ismni tuzatish deb olinadi)
+    if (text && !cmd && !token) {
+      const nm = parseFullName(text)
+      if (!nm) return send(chatId, '✏️ Ism va familiyangizni to‘liq yozing. Masalan: <b>Ali Valiyev</b>')
+      await access.saveStudentName(uid, nm)
+      return askPhone(chatId, nm)
+    }
+    return hasName ? askPhone(chatId, stu.full_name) : askName(chatId)
+  }
+
+  /* --------------------- natijalar (admin) — PDF --------------------- */
+
+  async function resultsMenu(chatId, uid) {
+    const tests = (await access.reportTests(uid)) || []
+    if (!tests.length) return send(chatId, '📭 Hozircha sizda test yo‘q.')
+    const total = tests.reduce((n, t) => n + Number(t.attempts_count || 0), 0)
+    const rows = [[{ text: `📚 Barcha testlar (${total} ta natija)`, callback_data: 'res:all' }]]
+    for (const t of tests.slice(0, 20)) {
+      rows.push([{ text: `📝 ${String(t.title).slice(0, 40)} — ${t.attempts_count} ta`, callback_data: `res:${t.id}` }])
+    }
+    return send(chatId, '📋 <b>Qaysi test natijalari kerak?</b>\nTanlang — PDF jadval yuboriladi.', { inline_keyboard: rows })
+  }
+
+  async function sendResultsPdf(chatId, uid, testId) {
+    const report = await access.resultsReport(uid, testId)
+    if (!report?.rows?.length) return send(chatId, '📭 Hali hech kim test yechmagan.')
+    const bytes = await buildResultsPdf(report, { timeZone: cfg.timezone })
+    const form = new FormData()
+    form.append('chat_id', String(chatId))
+    form.append('caption', `📋 Test natijalari — ${report.rows.length} ta ishtirokchi`)
+    const file = report.title ? 'natijalar_' + report.title.replace(/[^\w-]+/g, '_').slice(0, 30) : 'natijalar'
+    form.append('document', new Blob([bytes], { type: 'application/pdf' }), `${file}.pdf`)
+    const r = await tg.call('sendDocument', form, { timeout: 25000 })
+    if (!r?.ok) return send(chatId, '❌ PDF yuborilmadi. Keyinroq urinib ko‘ring.')
+  }
 
   async function adminCommand(chatId, uid, name, cmd, args) {
     try {
@@ -134,7 +246,7 @@ export function createBotHandler(env, { fetchImpl = fetch } = {}) {
     const chat = msg.chat
     const uid = msg.from?.id
     const text = String(msg.text ?? '').trim()
-    if (!text || !uid) return
+    if (!uid || (!text && !msg.contact)) return
 
     const [rawCmd, ...rest] = text.split(/\s+/)
     const cmd = rawCmd.startsWith('/') ? rawCmd.slice(1).split('@')[0].toLowerCase() : null
@@ -145,15 +257,19 @@ export function createBotHandler(env, { fetchImpl = fetch } = {}) {
     if (chat.type !== 'private') return
 
     const token = cmd === 'start' ? extractToken(args) : cmd ? null : extractToken(text)
+    // Adminlar uchun obuna ham, ro'yxatdan o'tish ham talab qilinmaydi
     const gate = await access.gate(uid)
     if (!gate.ok) return send(chat.id, subscribeText(gate.missing), subscribeMarkup(gate.missing, token))
 
+    if (!gate.admin && access.registrationRequired) {
+      const stu = await access.getStudent(uid)
+      if (!access.isRegistered(stu)) return registration(msg, stu, cmd, token, text)
+    }
+    if (!text) return // ro'yxatdan o'tgan foydalanuvchi tasodifan kontakt yuborsa
+
     const name = [msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ') || msg.from.username || ''
 
-    if (cmd === 'start') {
-      if (token) return sendJoin(chat.id, token)
-      return send(chat.id, gate.admin ? WELCOME_TEACHER : WELCOME_STUDENT, menu(gate.admin))
-    }
+    if (cmd === 'start') return welcome(chat.id, gate.admin, token)
     if (cmd === 'help') {
       return send(
         chat.id,
@@ -164,6 +280,12 @@ export function createBotHandler(env, { fetchImpl = fetch } = {}) {
           '• PDF natijani mini app ichidan shu chatga olishingiz mumkin.' +
           (gate.admin ? `\n\n${ADMIN_HELP}` : ''),
         menu(gate.admin)
+      )
+    }
+    if (cmd === 'natijalar') {
+      if (!gate.admin) return send(chat.id, '⛔️ Bu buyruq faqat adminlar uchun.')
+      return resultsMenu(chat.id, uid).catch((e) =>
+        send(chat.id, `❌ ${escapeHtml(e instanceof HttpError ? e.message : 'Xatolik yuz berdi')}`)
       )
     }
     if (cmd === 'admins' || cmd === 'addadmin' || cmd === 'deladmin') {
@@ -180,10 +302,29 @@ export function createBotHandler(env, { fetchImpl = fetch } = {}) {
     )
   }
 
+  async function onResultsCallback(cq) {
+    const uid = cq.from?.id
+    const chatId = cq.message?.chat?.id
+    const ack = (text) => tg.call('answerCallbackQuery', { callback_query_id: cq.id, ...(text ? { text, show_alert: true } : {}) })
+    if (!uid || !chatId || !(await access.isAdmin(uid))) return ack('⛔️ Bu tugma faqat adminlar uchun.')
+
+    const arg = String(cq.data).slice(4) // 'res' -> '', 'res:all' -> 'all', 'res:<uuid>'
+    const testId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(arg) ? arg : null
+    await tg.call('answerCallbackQuery', { callback_query_id: cq.id, ...(arg ? { text: '⏳ PDF tayyorlanmoqda…' } : {}) })
+    try {
+      if (!arg) return await resultsMenu(chatId, uid)
+      return await sendResultsPdf(chatId, uid, testId)
+    } catch (e) {
+      console.error('Natijalar xatosi:', e)
+      return send(chatId, `❌ ${escapeHtml(e instanceof HttpError ? e.message : 'Xatolik yuz berdi')}`)
+    }
+  }
+
   async function onCallback(cq) {
     const data = String(cq.data || '')
     const uid = cq.from?.id
     const chatId = cq.message?.chat?.id
+    if (data === 'res' || data.startsWith('res:')) return onResultsCallback(cq)
     if (!data.startsWith('sub') || !uid) return tg.call('answerCallbackQuery', { callback_query_id: cq.id })
 
     const token = extractToken(data.slice(4))
@@ -206,8 +347,16 @@ export function createBotHandler(env, { fetchImpl = fetch } = {}) {
       })
     }
     if (!chatId) return
-    if (token) return sendJoin(chatId, token)
-    return send(chatId, gate.admin ? WELCOME_TEACHER : WELCOME_STUDENT, menu(gate.admin))
+
+    // Obunadan keyin: ro'yxatdan o'tmagan o'quvchidan ism va telefon so'raladi
+    if (!gate.admin && access.registrationRequired) {
+      const stu = await access.getStudent(uid)
+      if (!access.isRegistered(stu)) {
+        if (token) await access.setPendingToken(uid, token)
+        return stu?.full_name ? askPhone(chatId, stu.full_name) : askName(chatId)
+      }
+    }
+    return welcome(chatId, gate.admin, token)
   }
 
   function webhookUrl(origin) {
@@ -230,6 +379,7 @@ export function createBotHandler(env, { fetchImpl = fetch } = {}) {
         { command: 'help', description: 'Yordam' },
         { command: 'id', description: 'Telegram ID ni bilish' },
         { command: 'admins', description: 'Adminlar (faqat admin)' },
+        { command: 'natijalar', description: 'Natijalar PDF jadvali (faqat admin)' },
       ],
     })
     steps.menu = await tg.call('setChatMenuButton', {

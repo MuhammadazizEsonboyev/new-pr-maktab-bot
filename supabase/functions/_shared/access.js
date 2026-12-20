@@ -22,6 +22,10 @@ const MEMBER = new Set(['creator', 'administrator', 'member'])
 const ADMIN_TTL = 30_000 // admin ro'yxati keshi
 const SUB_TTL = 120_000 // "obuna bo'lgan" natija keshi (obuna bo'lmaganlik keshlanmaydi)
 const CHAN_TTL = 3_600_000 // kanal nomi/havolasi keshi
+const STUDENT_TTL = 300_000 // ro'yxatdan o'tgan o'quvchi keshi (faqat to'liq ro'yxatdan o'tganlar keshlanadi)
+
+/** O'quvchi to'liq ro'yxatdan o'tganmi: ism-familiya ham, telefon ham bor */
+export const isRegistered = (s) => Boolean(s?.full_name && s?.phone)
 
 /**
  * REQUIRED_CHANNELS ni o'qiydi. Qo'llab-quvvatlanadigan ko'rinishlar (vergul yoki bo'shliq bilan):
@@ -65,6 +69,7 @@ export function createAccess(cfg, { db, tg }) {
   const adminCache = new Map()
   const subCache = new Map()
   const chanCache = new Map()
+  const studentCache = new Map()
   const now = () => Date.now()
 
   const isSuperAdmin = (uid) => cfg.creators.has(Number(uid))
@@ -164,6 +169,44 @@ export function createAccess(cfg, { db, tg }) {
     return out
   }
 
+  /* ---------------------------- o'quvchilar --------------------------- */
+
+  // Baza ulanmagan bo'lsa ro'yxatdan o'tkazib bo'lmaydi — o'quvchini to'sib qo'ymaymiz.
+  const registrationRequired = db.configured
+
+  /** O'quvchi yozuvi: { full_name, phone, pending_token } yoki null */
+  async function getStudent(uid, { fresh = false } = {}) {
+    if (!db.configured) return null
+    const id = Number(uid)
+    const c = studentCache.get(id)
+    if (!fresh && c && c.until > now()) return c.v
+    const v = (await db.rpc('get_student', { p_user_id: id })) || null
+    if (isRegistered(v)) studentCache.set(id, { v, until: now() + STUDENT_TTL })
+    else studentCache.delete(id)
+    return v
+  }
+
+  async function saveStudentName(uid, name) {
+    studentCache.delete(Number(uid))
+    return db.rpc('set_student_name', { p_user_id: Number(uid), p_name: name })
+  }
+
+  async function saveStudentPhone(uid, phone) {
+    const v = await db.rpc('set_student_phone', { p_user_id: Number(uid), p_phone: phone })
+    if (isRegistered(v)) studentCache.set(Number(uid), { v, until: now() + STUDENT_TTL })
+    return v
+  }
+
+  const setPendingToken = (uid, token) =>
+    db.rpc('set_student_pending', { p_user_id: Number(uid), p_token: token })
+  const clearPendingToken = (uid) => db.rpc('clear_student_pending', { p_user_id: Number(uid) })
+
+  /* ------------------------- natijalar hisoboti ------------------------ */
+
+  const reportTests = (uid) => db.rpc('report_tests', { p_requester: Number(uid), p_super: isSuperAdmin(uid) })
+  const resultsReport = (uid, testId = null) =>
+    db.rpc('results_report', { p_requester: Number(uid), p_super: isSuperAdmin(uid), p_test_id: testId })
+
   /* ----------------------------- adminlar ---------------------------- */
 
   function parseUserId(raw) {
@@ -230,6 +273,15 @@ export function createAccess(cfg, { db, tg }) {
   return {
     isSuperAdmin,
     isAdmin,
+    registrationRequired,
+    isRegistered,
+    getStudent,
+    saveStudentName,
+    saveStudentPhone,
+    setPendingToken,
+    clearPendingToken,
+    reportTests,
+    resultsReport,
     checkSubscription,
     gate,
     diagnoseChannels,

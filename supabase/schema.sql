@@ -443,6 +443,108 @@ begin
   return json_build_object('ok', true);
 end $$;
 
+
+-- ------------------------------ o'quvchilar --------------------------------
+-- O'quvchi botda /start bosgach ism-familiyasini va Telegramdagi telefon
+-- raqamini yuboradi. Ikkalasi bo'lgandagina (admin bo'lmaganlar) test yecha oladi.
+-- pending_token — ro'yxatdan o'tishdan oldin kelgan test kodi (keyin ochiladi).
+
+create table if not exists public.students (
+  user_id       bigint primary key,                 -- Telegram user id
+  full_name     text,
+  phone         text,
+  pending_token text,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+alter table public.students enable row level security;
+
+create or replace function public.get_student(p_user_id bigint)
+returns json
+language sql stable security definer set search_path = public as $$
+  select json_build_object('user_id', s.user_id, 'full_name', s.full_name, 'phone', s.phone,
+                           'pending_token', s.pending_token)
+  from students s where s.user_id = p_user_id;
+$$;
+
+create or replace function public.set_student_name(p_user_id bigint, p_name text)
+returns json
+language plpgsql security definer set search_path = public as $$
+begin
+  if nullif(btrim(p_name), '') is null then raise exception 'Ism-familiyani kiriting'; end if;
+  insert into students (user_id, full_name) values (p_user_id, left(btrim(p_name), 80))
+  on conflict (user_id) do update set full_name = excluded.full_name, updated_at = now();
+  return public.get_student(p_user_id);
+end $$;
+
+create or replace function public.set_student_phone(p_user_id bigint, p_phone text)
+returns json
+language plpgsql security definer set search_path = public as $$
+begin
+  if nullif(btrim(p_phone), '') is null then raise exception 'Telefon raqamini yuboring'; end if;
+  update students set phone = left(btrim(p_phone), 30), updated_at = now() where user_id = p_user_id;
+  if not found then raise exception 'Avval ism-familiyangizni kiriting'; end if;
+  return public.get_student(p_user_id);
+end $$;
+
+create or replace function public.set_student_pending(p_user_id bigint, p_token text)
+returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into students (user_id, pending_token) values (p_user_id, p_token)
+  on conflict (user_id) do update set pending_token = excluded.pending_token, updated_at = now();
+end $$;
+
+create or replace function public.clear_student_pending(p_user_id bigint)
+returns void
+language sql security definer set search_path = public as $$
+  update students set pending_token = null where user_id = p_user_id;
+$$;
+
+-- --------------------- natijalar hisoboti (admin, PDF uchun) ----------------
+-- p_super = true  -> bosh admin: barcha testlar; aks holda faqat o'z testlari.
+-- p_test_id = null -> barcha (ruxsat etilgan) testlar.
+
+create or replace function public.report_tests(p_requester bigint, p_super boolean default false)
+returns json
+language sql stable security definer set search_path = public as $$
+  select coalesce(json_agg(x order by x.created_at desc), '[]')
+  from (
+    select t.id, t.title, t.created_at,
+           (select count(*) from attempts a where a.test_id = t.id) as attempts_count
+    from tests t
+    where coalesce(p_super, false) or t.owner_id = p_requester
+  ) x;
+$$;
+
+create or replace function public.results_report(p_requester bigint, p_super boolean default false, p_test_id uuid default null)
+returns json
+language plpgsql stable security definer set search_path = public as $$
+declare v_title text := null;
+begin
+  if p_test_id is not null then
+    select t.title into v_title from tests t
+    where t.id = p_test_id and (coalesce(p_super, false) or t.owner_id = p_requester);
+    if not found then raise exception 'Test topilmadi yoki ruxsat yo''q'; end if;
+  end if;
+
+  return json_build_object(
+    'title', v_title,
+    'rows', (
+      select coalesce(json_agg(json_build_object(
+               'test', t.title,
+               'name', coalesce(nullif(btrim(s.full_name), ''), a.user_name, 'Noma''lum'),
+               'phone', s.phone,
+               'correct', a.correct, 'total', a.total, 'percent', a.percent,
+               'created_at', a.created_at) order by a.created_at), '[]')
+      from attempts a
+      join tests t on t.id = a.test_id
+      left join students s on s.user_id = a.user_id
+      where (p_test_id is null or t.id = p_test_id)
+        and (coalesce(p_super, false) or t.owner_id = p_requester)
+    ));
+end $$;
+
 -- ------------------------------ ruxsatlar ----------------------------------
 -- Supabase yangi funksiyalarga avtomatik anon/authenticated ruxsat beradi —
 -- shuning uchun ularni aniq olib tashlaymiz va faqat service_role ga beramiz.
@@ -457,7 +559,9 @@ begin
       and p.proname in ('make_token','token_key','norm_answer','answers_equal',
                         'create_test','get_test','submit_attempt','get_attempt',
                         'my_tests','test_attempts','set_test_active','delete_test','my_results',
-                        'is_admin','list_admins','add_admin','remove_admin')
+                        'is_admin','list_admins','add_admin','remove_admin',
+                        'get_student','set_student_name','set_student_phone','set_student_pending',
+                        'clear_student_pending','report_tests','results_report')
   loop
     execute format('revoke all on function %s from public', f.sig);
     if exists (select 1 from pg_roles where rolname = 'anon') then
