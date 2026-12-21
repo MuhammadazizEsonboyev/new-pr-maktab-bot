@@ -234,6 +234,8 @@ begin
     if p_user_id is null then
       raise exception 'Bu testni topshirish uchun Telegram orqali kiring';
     end if;
+    -- Bir vaqtda kelgan so'rovlar navbatga turadi, ikkinchi urinish yozilmaydi
+    perform pg_advisory_xact_lock(hashtextextended(t.id::text || ':' || p_user_id::text, 0));
     if exists (select 1 from attempts where test_id = t.id and user_id = p_user_id) then
       raise exception 'Siz bu testni allaqachon topshirgansiz';
     end if;
@@ -270,7 +272,8 @@ end $$;
 
 -- ----------------------------- natijani ochish -----------------------------
 
-create or replace function public.get_attempt(p_attempt_id uuid, p_user_id bigint default null)
+drop function if exists public.get_attempt(uuid, bigint);
+create or replace function public.get_attempt(p_attempt_id uuid, p_user_id bigint default null, p_super boolean default false)
 returns json
 language plpgsql security definer set search_path = public as $$
 declare
@@ -285,7 +288,7 @@ begin
   if not found then raise exception 'Natija topilmadi'; end if;
   select * into t from tests where id = a.test_id;
 
-  v_is_owner := p_user_id is not null and t.owner_id = p_user_id;
+  v_is_owner := coalesce(p_super, false) or (p_user_id is not null and t.owner_id = p_user_id);
 
   -- Natija egasi, test muallifi ko'ra oladi. Anonim urinish (user_id null)
   -- esa uning uzun tasodifiy id sini bilgan kishiga ochiq.
@@ -313,33 +316,36 @@ end $$;
 
 -- --------------------------- ro'yxatlar (admin) ----------------------------
 
-create or replace function public.my_tests(p_owner_id bigint)
+drop function if exists public.my_tests(bigint);
+create or replace function public.my_tests(p_owner_id bigint, p_super boolean default false)
 returns json
 language sql security definer set search_path = public as $$
   select coalesce(json_agg(x order by x.created_at desc), '[]')
   from (
     select t.id, t.token, t.title, t.test_type, t.question_count, t.is_active,
            t.time_limit_minutes, t.once_only, t.show_answers, t.created_at,
+           t.owner_name, t.owner_id = p_owner_id as is_mine,
            (select count(*) from attempts a where a.test_id = t.id) as attempts_count,
            (select round(avg(a.percent), 1) from attempts a where a.test_id = t.id) as avg_percent
     from tests t
-    where t.owner_id = p_owner_id
+    where coalesce(p_super, false) or t.owner_id = p_owner_id
   ) x;
 $$;
 
-create or replace function public.test_attempts(p_test_id uuid, p_owner_id bigint)
+drop function if exists public.test_attempts(uuid, bigint);
+create or replace function public.test_attempts(p_test_id uuid, p_owner_id bigint, p_super boolean default false)
 returns json
 language plpgsql security definer set search_path = public as $$
 declare t tests;
 begin
   select * into t from tests where id = p_test_id;
   if not found then raise exception 'Test topilmadi'; end if;
-  if t.owner_id <> p_owner_id then raise exception 'Ruxsat yo''q'; end if;
+  if not coalesce(p_super, false) and t.owner_id <> p_owner_id then raise exception 'Ruxsat yo''q'; end if;
 
   return json_build_object(
     'test', json_build_object('id', t.id, 'token', t.token, 'title', t.title,
                               'question_count', t.question_count, 'is_active', t.is_active,
-                              'created_at', t.created_at),
+                              'created_at', t.created_at, 'is_mine', t.owner_id = p_owner_id),
     'attempts', (select coalesce(json_agg(json_build_object(
                    'id', a.id, 'user_name', a.user_name, 'correct', a.correct,
                    'total', a.total, 'percent', a.percent, 'created_at', a.created_at)

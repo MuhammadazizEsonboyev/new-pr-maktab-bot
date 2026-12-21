@@ -61,7 +61,7 @@ export default function MyTests() {
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <h3 className="truncate text-[16px] font-extrabold">{t.title}</h3>
-                  <p className="mt-0.5 text-[12px] text-ink-mute">{formatDate(t.created_at)}</p>
+                  <p className="mt-0.5 text-[12px] text-ink-mute">{formatDate(t.created_at)}{t.is_mine === false && ` · ${t.owner_name || 'boshqa admin'}`}</p>
                 </div>
                 <Pill tone={t.is_active ? 'mint' : 'mute'}>{t.is_active ? '● Faol' : 'Yopiq'}</Pill>
               </div>

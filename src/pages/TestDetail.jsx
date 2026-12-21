@@ -136,6 +136,8 @@ export default function TestDetail() {
         </ol>
       )}
 
+      {test.is_mine !== false && (
+      <>
       <div className="mt-6 grid grid-cols-2 gap-2.5">
         <Button tone="ghost" size="md" onClick={toggle} disabled={busy}>
           {test.is_active ? '🔒 Yopish' : '🔓 Qayta ochish'}
@@ -145,6 +147,8 @@ export default function TestDetail() {
         </Button>
       </div>
       <p className="mt-2 px-1 text-[12px] text-ink-mute">Yopilgan testga yangi ishtirokchilar kira olmaydi, natijalar saqlanib qoladi.</p>
+      </>
+      )}
     </Page>
   )
 }

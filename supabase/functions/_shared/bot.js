@@ -371,7 +371,7 @@ export function createBotHandler(env, { fetchImpl = fetch } = {}) {
       url,
       secret_token: await webhookSecret(cfg.botToken),
       allowed_updates: ['message', 'callback_query'],
-      drop_pending_updates: true,
+      drop_pending_updates: false,
     })
     steps.commands = await tg.call('setMyCommands', {
       commands: [
@@ -402,8 +402,6 @@ export function createBotHandler(env, { fetchImpl = fetch } = {}) {
     })
 
   return async function handle(req) {
-    // WEBAPP_URL berilmagan bo'lsa, so'rov kelgan manzil ishlatiladi (aks holda tugmalar URL'siz qoladi va bot jim turadi)
-    if (!cfg.webappUrl) cfg.webappUrl = new URL(req.url).origin.replace(/^http:\/\//, 'https://')
     if (!cfg.botToken) return json({ ok: false, error: 'BOT_TOKEN berilmagan (hosting → Environment Variables).' }, 500)
 
     if (req.method === 'GET') {
@@ -441,6 +439,9 @@ export function createBotHandler(env, { fetchImpl = fetch } = {}) {
 
     const secret = req.headers.get('x-telegram-bot-api-secret-token') || ''
     if (secret !== (await webhookSecret(cfg.botToken))) return json({ ok: false }, 401)
+
+    // WEBAPP_URL berilmagan bo'lsa, so'rov kelgan manzil ishlatiladi (aks holda tugmalar URL'siz qoladi va bot jim turadi)
+    if (!cfg.webappUrl) cfg.webappUrl = new URL(req.url).origin.replace(/^http:\/\//, 'https://')
 
     try {
       const update = await req.json()

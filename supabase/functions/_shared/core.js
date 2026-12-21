@@ -222,6 +222,8 @@ export function createHandler(env, { fetchImpl = fetch } = {}) {
       // O'quvchi: botda yuborgan ism-familiya va telefon (adminlardan so'ralmaydi)
       const student = !isCreator && gate.ok && access.registrationRequired ? await access.getStudent(userId) : null
       const registered = isCreator || !access.registrationRequired || isRegistered(student)
+      // p_super faqat bosh admin uchun yuboriladi (baza hali yangilanmagan bo'lsa ham qolganlar ishlayveradi)
+      const superArg = access.isSuperAdmin(userId) ? { p_super: true } : {}
       const needCreator = () => {
         if (!isCreator) throw new HttpError(403, "Bu amal faqat admin (ustoz) uchun.")
       }
@@ -292,15 +294,15 @@ export function createHandler(env, { fetchImpl = fetch } = {}) {
         }
 
         case 'getAttempt':
-          return json(await rpc('get_attempt', { p_attempt_id: uuid(d.id, 'Natija ID'), p_user_id: userId }))
+          return json(await rpc('get_attempt', { p_attempt_id: uuid(d.id, 'Natija ID'), p_user_id: userId, ...superArg }))
 
         case 'myTests':
           needCreator()
-          return json(await rpc('my_tests', { p_owner_id: userId }))
+          return json(await rpc('my_tests', { p_owner_id: userId, ...superArg }))
 
         case 'testAttempts':
           needCreator()
-          return json(await rpc('test_attempts', { p_test_id: uuid(d.testId, 'Test ID'), p_owner_id: userId }))
+          return json(await rpc('test_attempts', { p_test_id: uuid(d.testId, 'Test ID'), p_owner_id: userId, ...superArg }))
 
         case 'setActive':
           needCreator()
