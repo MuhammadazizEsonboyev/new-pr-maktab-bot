@@ -402,6 +402,8 @@ export function createBotHandler(env, { fetchImpl = fetch } = {}) {
     })
 
   return async function handle(req) {
+    // WEBAPP_URL berilmagan bo'lsa, so'rov kelgan manzil ishlatiladi (aks holda tugmalar URL'siz qoladi va bot jim turadi)
+    if (!cfg.webappUrl) cfg.webappUrl = new URL(req.url).origin.replace(/^http:\/\//, 'https://')
     if (!cfg.botToken) return json({ ok: false, error: 'BOT_TOKEN berilmagan (hosting → Environment Variables).' }, 500)
 
     if (req.method === 'GET') {
