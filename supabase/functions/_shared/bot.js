@@ -55,6 +55,27 @@ export function extractToken(text) {
   return `${key.slice(0, 4)}-${key.slice(4, 8)}-${key.slice(8)}`
 }
 
+// Botni birinchi ochganda ko'rinadigan matn («Bu bot nima qila oladi?», 512 belgigacha) va profil matni (120 belgigacha)
+const BOT_DESCRIPTION = [
+  '🎓 Prezident maktabiga tayyorlov boti',
+  '',
+  'Bu yerda siz:',
+  '✅ Test yechasiz',
+  '📊 Natijani darhol bilasiz',
+  "🔍 Xatolaringizni ko'rasiz",
+  '📄 Natijani PDF qilib olasiz',
+  '',
+  'Qanday boshlanadi?',
+  '1️⃣ START tugmasini bosing',
+  "2️⃣ Kanalimizga obuna bo'ling",
+  '3️⃣ Ism-familiya va telefon raqamingizni yuboring',
+  '4️⃣ Ustoz bergan test kodini kiriting',
+  '',
+  '📢 @Compass_school_edu',
+].join('\n')
+const BOT_SHORT_DESCRIPTION =
+  '🎓 Prezident maktabiga tayyorlov: onlayn test, tezkor natija va tahlil. @Compass_school_edu'
+
 const WELCOME_TEACHER =
   '🧪 <b>Test Bot</b>\n\n' +
   'Siz <b>admin (ustoz)</b> sifatida kirdingiz.\n' +
@@ -373,6 +394,8 @@ export function createBotHandler(env, { fetchImpl = fetch } = {}) {
       allowed_updates: ['message', 'callback_query'],
       drop_pending_updates: false,
     })
+    steps.description = await tg.call('setMyDescription', { description: BOT_DESCRIPTION })
+    steps.about = await tg.call('setMyShortDescription', { short_description: BOT_SHORT_DESCRIPTION })
     steps.commands = await tg.call('setMyCommands', {
       commands: [
         { command: 'start', description: 'Asosiy menyu' },
