@@ -187,6 +187,13 @@ export function createHandler(env, { fetchImpl = fetch } = {}) {
   const access = createAccess(cfg, { db, tg })
   const rpc = db.rpc
 
+  // Ulashish havolasi uchun bot username'i Telegram'ning o'zidan olinadi
+  let botUsername = ''
+  async function getBotUsername() {
+    if (!botUsername) botUsername = (await tg.call('getMe', {}, { timeout: 3000 }))?.result?.username || ''
+    return botUsername
+  }
+
   async function notifyOwner(ownerId, result, phone) {
     if (!cfg.notify || !ownerId) return
     // Faqat: ism-familiya, telefon raqami va natija
@@ -235,6 +242,7 @@ export function createHandler(env, { fetchImpl = fetch } = {}) {
           phone: student?.phone || '',
           registered: gate.ok ? registered : true,
           username: user.username || '',
+          botUsername: await getBotUsername(),
           isCreator,
           isSuperAdmin: access.isSuperAdmin(userId),
           subscribed: gate.ok,

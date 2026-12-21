@@ -3,7 +3,11 @@ export const tg = typeof window !== 'undefined' ? window.Telegram?.WebApp : unde
 /** Telegram ichida ochilganmi (imzolangan initData bormi) */
 export const inTelegram = Boolean(tg?.initData)
 
-export const BOT_USERNAME = String(import.meta.env.VITE_BOT_USERNAME || '').trim().replace(/^@/, '')
+export let BOT_USERNAME = String(import.meta.env.VITE_BOT_USERNAME || '').trim().replace(/^@/, '')
+// Server Telegram'dan olgan username (VITE_BOT_USERNAME berilmagan bo'lsa ham ishlaydi)
+export const setBotUsername = (name) => {
+  if (name) BOT_USERNAME = name
+}
 export const botLink = (start) =>
   BOT_USERNAME ? `https://t.me/${BOT_USERNAME}${start ? `?start=${encodeURIComponent(start)}` : ''}` : null
 
@@ -124,8 +128,10 @@ export async function copyText(text) {
 
 /** Kodni ulashish: havola bosilsa bot ochiladi va kod avtomatik qabul qilinadi. */
 export function shareToken(token, title) {
-  const link = botLink(token.replace(/-/g, '')) ?? window.location.origin
-  const text = `📝 «${title}» testi\nKod: ${token}\n\nHavolani bosing yoki kodni botga yuboring.`
+  // Sayt manzili ulashilmaydi: u Telegramdan tashqarida ochilib, ishlamaydi
+  const link = botLink(token.replace(/-/g, ''))
+  if (!link) return toast(`Bot havolasi aniqlanmadi. Kodni yuboring: ${token}`)
+  const text = `📝 «${title}» testi\n\n👆 Testni boshlash uchun havolani bosing.\nKod: ${token}`
   const url = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`
   if (tg?.openTelegramLink) tg.openTelegramLink(url)
   else window.open(url, '_blank', 'noopener')

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { db, NOT_REGISTERED_EVENT, NOT_SUBSCRIBED_EVENT } from '../lib/db'
+import { setBotUsername } from '../lib/telegram'
 
 const AuthContext = createContext(null)
 
@@ -10,6 +11,7 @@ export function AuthProvider({ children }) {
     setState((s) => ({ ...s, loading: true, error: null }))
     try {
       const me = await db.me()
+      setBotUsername(me?.botUsername)
       setState({ loading: false, me, error: null, status: 200 })
     } catch (e) {
       setState({ loading: false, me: null, error: e.message || 'Xatolik yuz berdi', status: e.status ?? 0 })
